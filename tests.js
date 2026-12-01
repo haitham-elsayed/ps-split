@@ -22,7 +22,7 @@ function load(h,m,opt={}){
   const ls=opt.brokenStorage?{getItem:()=>null,setItem(){throw new Error('quota')}}:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
   class FD extends Date{constructor(...a){if(a.length)super(...a);else super(2026,9,10,h,m,0)}static now(){return new Date(2026,9,10,h,m,0).getTime()}}
   const fn=new Function('document','localStorage','Date','navigator','setInterval','addEventListener','matchMedia','getComputedStyle','scrollTo','confirm','location','File',
-    code+'\n;return {S:()=>S,P,updateLive,compute,nz,okId,okPl,okHist};');
+    code+'\n;return {S:()=>S,P,updateLive,compute,nz,okId,okPl,okPls,okHist};');
   const api=fn(doc,ls,FD,{},()=>{},()=>{},()=>({matches:false,addEventListener(){}}),()=>({getPropertyValue:()=>'#000'}),()=>{},()=>opt.confirm===undefined?true:opt.confirm,{reload(){}},class{});
   return {api,els,get,store,
     click:(a,extra)=>{const b={dataset:Object.assign({a},extra||{}),setAttribute(){}};lis.click.forEach(f=>f({target:{closest:()=>b}}))},
@@ -175,5 +175,37 @@ const txt=(T,k)=>T.els[k]?T.els[k].textContent:undefined;
 {
   const T=load(12,0),S=T.api.S();S.hist=[{id:'h'}];T.click('delh',{h:'h'});
   ok('تأكيد حذف جلسة محفوظة يحذفها',S.hist.length===0&&JSON.parse(T.store.ps_hist).length===0);
+}
+// --- 10) إصلاحات المرحلة الأولى
+{
+  const P3=(id,name)=>({id,name,p:[{id:id+'1',s:'10:00',e:'11:00',t:'single'},{id:id+'2',s:'11:00',e:'12:00',t:'single'},{id:id+'3',s:'12:00',e:'13:00',t:'single'}]});
+  const T=load(14,0),S=T.api.S();S.sr=100;S.mr=70;
+  S.players=[P3('a','أ'),P3('b','ب'),P3('c','ج')];
+  const r=T.api.compute();
+  ok('باقي القروش بيلفّ بالتناوب: الكل يدفع 100.00 بالتساوي',r.rows.map(x=>x.c).join()==='10000,10000,10000',r.rows.map(x=>x.c));
+  // فترة مكتوبة أطول من 12 ساعة
+  S.players=[{id:'a',name:'أ',p:[{id:'a1',s:'10:00',e:'23:30',t:'single'}]}];let m='';try{T.api.compute()}catch(e){m=e.message}
+  ok('فترة 13.5 ساعة مكتوبة = خطأ واضح',m.includes('أطول من 12 ساعة'),m);
+  S.players=[{id:'a',name:'أ',p:[{id:'a1',s:'22:00',e:'09:00',t:'single'}]}];m='';try{T.api.compute()}catch(e){m=e.message}
+  ok('فترة عابرة لمنتصف الليل 11 ساعة تعدّي عادي',m==='',m);
+  // الأسامي المتكررة بتترقّم
+  S.sr=60;S.players=[{id:'a',name:'أحمد',p:[{id:'a1',s:'10:00',e:'11:00',t:'single'}]},{id:'b',name:'أحمد',p:[{id:'b1',s:'10:00',e:'12:00',t:'single'}]}];
+  const rdup=T.api.compute();
+  ok('نفس الاسم في الإيصال: أحمد (1) وأحمد (2)',rdup.rows.map(x=>x.dn).join('|')==='أحمد (1)|أحمد (2)',rdup.rows.map(x=>x.dn));
+  S.players=[{id:'a',name:'أحمد',p:[{id:'a1',s:'10:00',e:'11:00',t:'single'}]},{id:'b',name:'مازن',p:[{id:'b1',s:'10:00',e:'12:00',t:'single'}]}];
+  ok('اسم وحيد من غير ترقيم',T.api.compute().rows.map(x=>x.dn).join('|')==='أحمد|مازن');
+  // التقريب: البنود الفرعية تجمع للمبلغ النهائي
+  const T2=load(14,0),S2=T2.api.S();S2.sr=60;S2.mr=70;S2.rd=true;
+  S2.players=[{id:'a',name:'أ',p:[{id:'a1',s:'10:00',e:'10:01',t:'single'},{id:'a2',s:'10:01',e:'10:02',t:'multi'}]}];
+  const rr=T2.api.compute(),row=rr.rows[0];
+  ok('بعد التقريب: سينجل + مالتي = الإجمالي المقرّب',row.c===200&&row.sc+row.mc===row.c,row.c+'/'+row.sc+'/'+row.mc);
+  // فحص الاستيراد المشدد
+  const A=T.api,per={id:'q',s:'',e:'',t:'single'};
+  ok('لاعبين بنفس الـid يترفضوا',!A.okPls([{id:'a',name:'x',p:[per]},{id:'a',name:'y',p:[{...per,id:'q2'}]}]));
+  ok('فترتين بنفس الـid لنفس اللاعب يترفضوا',!A.okPls([{id:'a',name:'x',p:[per,{...per}]}]));
+  ok('اسم أطول من 60 حرف يترفض',!A.okPl({id:'a',name:'x'.repeat(61),p:[per]}));
+  ok('أكتر من 20 فترة للاعب يترفض',!A.okPl({id:'a',name:'x',p:Array.from({length:21},(_,i)=>({id:'q'+i,s:'',e:'',t:'single'}))}));
+  ok('سجل فيه لاعبين مكررين الهوية يترفض',!A.okHist({id:'h',at:1,total:0,sr:1,mr:1,players:[{id:'a',name:'x',p:[per]},{id:'a',name:'y',p:[{...per,id:'q2'}]}]}));
+  ok('سجل سليم لسه بيتقبل',A.okHist({id:'h',at:1,total:0,sr:1,mr:1,players:[{id:'a',name:'x',p:[per]}]}));
 }
 console.log(`\n${pass} نجح، ${fail} فشل`);process.exit(fail?1:0);
