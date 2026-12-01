@@ -178,6 +178,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const tm=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
 const fmt=m=>{m=((m%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
 const money=c=>(c/100).toFixed(2)+' جنيه';
+const dupLabels=ns=>{const tot={},seen={};ns.forEach(n=>tot[n]=(tot[n]||0)+1);return ns.map(n=>tot[n]>1?`${n} (${(seen[n]=(seen[n]||0)+1)})`:n)};
 const stErr=f=>{const e=document.getElementById('stw');if(e)e.hidden=!f};
 const sm=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}catch{return'auto'}};
 const nz=v=>String(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٫،,]/g,'.').replace(/[^\d.]/g,'').replace(/\./g,(m,i,t)=>t.indexOf('.')===i?'.':'');
@@ -189,14 +190,15 @@ const num=v=>Number.isFinite(v)&&v>=0;
 const okId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(s);
 const okT=s=>typeof s==='string'&&(s===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(s));
 const okPer=q=>q&&okId(q.id)&&okT(q.s)&&okT(q.e)&&(q.t==='single'||q.t==='multi');
-const okPl=p=>p&&okId(p.id)&&typeof p.name==='string'&&Array.isArray(p.p)&&p.p.length>0&&p.p.every(okPer);
-const okHist=h=>h&&okId(h.id)&&typeof h.at==='number'&&num(h.total)&&num(h.sr)&&num(h.mr)&&Array.isArray(h.players)&&h.players.every(okPl)&&(h.cp===undefined||okT(h.cp));
+const okPl=p=>p&&okId(p.id)&&typeof p.name==='string'&&p.name.length<=60&&Array.isArray(p.p)&&p.p.length>0&&p.p.length<=20&&p.p.every(okPer);
+const okPls=a=>Array.isArray(a)&&a.length>0&&a.length<=50&&a.every(okPl)&&new Set(a.map(p=>p.id)).size===a.length&&a.every(p=>new Set(p.p.map(q=>q.id)).size===p.p.length);
+const okHist=h=>h&&okId(h.id)&&typeof h.at==='number'&&num(h.total)&&num(h.sr)&&num(h.mr)&&okPls(h.players)&&(h.cp===undefined||okT(h.cp));
 const persist=()=>store.set('ps_draft',{players:S.players,sid:S.sid,calc:!!S.res,fz:S.fz});
 const saveRates=()=>store.set('ps_rates',{sr:S.sr,mr:S.mr,rd:S.rd});
 const hhmm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
 {const r=store.get('ps_rates');if(r){if(num(r.sr))S.sr=r.sr;if(num(r.mr))S.mr=r.mr;S.rd=!!r.rd}
 const h=store.get('ps_hist');S.hist=Array.isArray(h)?h.filter(okHist):[];
-const d=store.get('ps_draft');if(d&&Array.isArray(d.players)&&d.players.length&&d.players.every(okPl)){S.players=d.players;if(okId(d.sid))S.sid=d.sid;S._calc=!!d.calc;if(typeof d.fz==='string'&&d.fz&&okT(d.fz))S._fz=d.fz}}
+const d=store.get('ps_draft');if(d&&okPls(d.players)){S.players=d.players;if(okId(d.sid))S.sid=d.sid;S._calc=!!d.calc;if(typeof d.fz==='string'&&d.fz&&okT(d.fz))S._fz=d.fz}}
 
 /* ---------- محرك الحساب (نفس منطق calculator.ts) ---------- */
 // هوية اللاعب هي البطاقة، مش الاسم: ممكن اتنين يبقوا بنفس الاسم.
@@ -214,14 +216,16 @@ function adj(ss,open=ss.some(x=>x.live&&tm(x.startTime)>=720)){
   return d;
 }
 function periods(ss,sr,mr){
-  const a=adj(ss),pts=[...new Set(a.flatMap(x=>[x.s,x.e]))].sort((x,y)=>x-y),out=[];
+  const a=adj(ss),pts=[...new Set(a.flatMap(x=>[x.s,x.e]))].sort((x,y)=>x-y),out=[];let off=0;
   for(let i=0;i<pts.length-1;i++){
     const s=pts[i],e=pts[i+1],m=new Map();
     a.filter(x=>x.s<e&&s<x.e).forEach(x=>{const o=m.get(x.k);if(!o||(x.sessionType==='multi'&&o.sessionType==='single'))m.set(x.k,x)});
     const act=[...m.values()];if(!act.length)continue;
     const rate=act.some(x=>x.sessionType==='multi')?mr:sr,h=(e-s)/60;
     const tc=Math.round(rate*h*100),b=Math.floor(tc/act.length),r=tc-b*act.length;
-    out.push({s,e,h,rate,tc,sh:act.map((x,j)=>({k:x.k,name:x.name,t:x.sessionType,c:b+(j<r?1:0)}))});
+    /* باقي القروش بيلفّ على اللاعبين بالتناوب بين الشرائح، مش دايمًا لأول لاعبين */
+    const st=off%act.length;off++;
+    out.push({s,e,h,rate,tc,sh:act.map((x,j)=>({k:x.k,name:x.name,t:x.sessionType,c:b+(((j-st+act.length)%act.length)<r?1:0)}))});
   }
   return out;
 }
@@ -250,14 +254,16 @@ function compute(){
   ss.forEach(x=>{
     if(!x.name)throw Error('اكتب اسم كل لاعب.');
     if(!x.startTime)throw Error(`${x.name}: اكتب وقت البداية.`);
-    if(x.startTime===x.endTime)throw Error(`${x.name}: البداية والنهاية نفس الوقت.`)});
+    if(x.startTime===x.endTime)throw Error(`${x.name}: البداية والنهاية نفس الوقت.`);
+    if(x.endTime){const dur=((tm(x.endTime)-tm(x.startTime))%1440+1440)%1440;if(dur>720)throw Error(`${x.name}: فترة من ${disp(x.startTime)} لـ ${disp(x.endTime)} أطول من 12 ساعة. راجع صباحًا/مساءً أو وقت النهاية.`)}});
   if(ss.some(x=>x.sessionType==='single')&&!(S.sr>0))throw Error('اكتب سعر ساعة السينجل.');
   if(ss.some(x=>x.sessionType==='multi')&&!(S.mr>0))throw Error('اكتب سعر ساعة المالتي.');
   const {cp,list}=prepare(ss),bad=conflicts(list);if(bad)throw Error(bad);
   const per=periods(list,S.sr,S.mr),map=new Map();
   list.forEach(x=>{const k=x.playerId;if(!map.has(k))map.set(k,{id:k,name:x.name,c:0,sc:0,mc:0,h:0})});
   per.forEach(p=>p.sh.forEach(x=>{const r=map.get(x.k);r.c+=x.c;r.h+=p.h;if(x.t==='multi')r.mc+=x.c;else r.sc+=x.c}));
-  const raw=per.reduce((a,p)=>a+p.tc,0),rows=[...map.values()].map(r=>S.rd?{...r,c:Math.round(r.c/100)*100}:r);
+  const raw=per.reduce((a,p)=>a+p.tc,0),vals=[...map.values()],labs=dupLabels(vals.map(r=>r.name));vals.forEach((r,i)=>r.dn=labs[i]);
+  const rows=vals.map(r=>{if(!S.rd)return r;const c=Math.round(r.c/100)*100;let sc=Math.round(r.sc/100)*100,mc=c-sc;if(!r.sc){sc=0;mc=c}else if(!r.mc){sc=c;mc=0}if(mc<0){mc=0;sc=c}if(sc<0){sc=0;mc=c}return{...r,c,sc,mc}});
   return{rows,per,cp,live:list.some(x=>x.live),total:rows.reduce((a,r)=>a+r.c,0),raw,rd:S.rd,hours:per.reduce((a,p)=>a+p.h,0),at:Date.now()};
 }
 
@@ -302,21 +308,22 @@ function curRes(){
   try{const r=compute();if(r.total!==S.res.total||r.cp!==S.res.cp||r.hours!==S.res.hours){S.res=r;drawOut();persist()}}catch{}
   return S.res}
 function shareText(r){
-  return `كل واحد عليه إيه 🎮\n`+r.rows.map(x=>`${x.name}: ${money(x.c)}`).join('\n')+`\nالإجمالي: ${money(r.total)}\nمدة الجلسة: ${r.hours.toFixed(2)} ساعة`+(r.live?`\n(حساب مؤقت لحد ${disp(r.cp)})`:'')+(r.rd?'\n(بعد التقريب لأقرب جنيه)':'');
+  return `كل واحد عليه إيه 🎮\n`+r.rows.map(x=>`${x.dn||x.name}: ${money(x.c)}`).join('\n')+`\nالإجمالي: ${money(r.total)}\nمدة الجلسة: ${r.hours.toFixed(2)} ساعة`+(r.live?`\n(حساب مؤقت لحد ${disp(r.cp)})`:'')+(r.rd?'\n(بعد التقريب لأقرب جنيه)':'');
 }
 function drawOut(){
   const r=S.res;if(!r){$('#out').innerHTML='';return}
+  const dnById=new Map(r.rows.map(x=>[x.id,x.dn||x.name]));
   $('#out').innerHTML=`<div class="slip"><h3>الحساب</h3><div class="meta">${r.live?'<span class="live">مؤقت — لحد '+disp(r.cp)+(S.fz?' (وقت الحفظ)':'')+'</span>':'نهائي'}</div>
-  ${r.rows.map(x=>`<div class="line"><div>${esc(x.name)}<small>${x.h.toFixed(2)} ساعة${x.sc&&x.mc?` · سينجل ${money(x.sc)} · مالتي ${money(x.mc)}`:x.mc?' · مالتي':' · سينجل'}</small></div><b>${money(x.c)}</b></div>`).join('')}
+  ${r.rows.map(x=>`<div class="line"><div>${esc(x.dn||x.name)}<small>${x.h.toFixed(2)} ساعة${x.sc&&x.mc?` · سينجل ${money(x.sc)} · مالتي ${money(x.mc)}`:x.mc?' · مالتي':' · سينجل'}</small></div><b>${money(x.c)}</b></div>`).join('')}
   ${r.rd&&r.total!==r.raw?`<div class="line"><div>فرق التقريب<small>الإجمالي قبل التقريب ${money(r.raw)}</small></div><b>${r.total>r.raw?'+':''}${money(r.total-r.raw)}</b></div>`:''}
   <div class="tot"><span>الإجمالي</span><span>${money(r.total)}</span></div>
-  <details><summary>تفاصيل الفترات</summary>${r.per.map(p=>`<div class="pr"><b>${disp(fmt(p.s))} → ${disp(fmt(p.e))}</b> · ${money(p.tc)} · سعر ${p.rate}<br>${p.sh.map(x=>`${esc(x.name)} ${(x.c/100).toFixed(2)}`).join(' ، ')}</div>`).join('')}</details></div>
+  <details><summary>تفاصيل الفترات${r.rd?' (قبل تقريب نصيب كل لاعب لأقرب جنيه)':''}</summary>${r.per.map(p=>`<div class="pr"><b>${disp(fmt(p.s))} → ${disp(fmt(p.e))}</b> · ${money(p.tc)} · سعر ${p.rate}<br>${p.sh.map(x=>`${esc(dnById.get(x.k)||x.name)} ${(x.c/100).toFixed(2)}`).join(' ، ')}</div>`).join('')}</details></div>
   <div class="acts"><button data-a="copy">نسخ</button><button data-a="share">مشاركة</button><button data-a="save">حفظ</button></div>
   <button class="ghost" data-a="new">جلسة جديدة</button>`;
 }
 function drawHist(){
   $('#hh').hidden=!S.hist.length;
-  $('#hist').innerHTML=S.hist.map(h=>`<div class="hrow"><button class="hist" data-a="load" data-h="${h.id}"><span>${esc(h.players.map(p=>p.name).join('، '))}<small>${new Date(h.at).toLocaleString('ar-EG',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}${h.live?' · <em>مؤقت</em>':''}</small></span><b>${money(h.total)}</b></button><button class="x" data-a="delh" data-h="${h.id}" aria-label="حذف السجل">✕</button></div>`).join('');
+  $('#hist').innerHTML=S.hist.map(h=>`<div class="hrow"><button class="hist" data-a="load" data-h="${h.id}"><span>${esc(dupLabels(h.players.map(p=>p.name)).join('، '))}<small>${new Date(h.at).toLocaleString('ar-EG',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}${h.live?' · <em>مؤقت</em>':''}</small></span><b>${money(h.total)}</b></button><button class="x" data-a="delh" data-h="${h.id}" aria-label="حذف السجل">✕</button></div>`).join('');
 }
 const msg=t=>{$('#msg').innerHTML=t?`<div class="err" role="alert">⚠ ${esc(t)}</div>`:''};
 const dirty=()=>{S.fz=null;if(S.res){S.res=null;drawOut()}msg('');persist();updateLive()};
@@ -379,10 +386,10 @@ $('#imf').addEventListener('change',async e=>{
     const o=JSON.parse(await f.text());
     if(!o||o.app!=='ps-split'||!Array.isArray(o.hist))throw 0;
     const ids=new Set(S.hist.map(x=>x.id));
-    S.hist=[...S.hist,...o.hist.filter(okHist).filter(x=>!ids.has(x.id))].sort((a,b)=>b.at-a.at).slice(0,30);
+    S.hist=[...S.hist,...o.hist.filter(okHist).filter(x=>{if(ids.has(x.id))return false;ids.add(x.id);return true})].sort((a,b)=>b.at-a.at).slice(0,30);
     if(o.rates&&num(o.rates.sr)&&num(o.rates.mr)){S.sr=o.rates.sr;S.mr=o.rates.mr;S.rd=!!o.rates.rd;saveRates()}
     const blank=S.players.length===1&&!S.players[0].name&&S.players[0].p.length===1&&!S.players[0].p[0].s;
-    if(blank&&o.draft&&Array.isArray(o.draft.players)&&o.draft.players.length&&o.draft.players.every(okPl)){S.players=o.draft.players;if(okId(o.draft.sid))S.sid=o.draft.sid}
+    if(blank&&o.draft&&okPls(o.draft.players)){S.players=o.draft.players;if(okId(o.draft.sid))S.sid=o.draft.sid}
     store.set('ps_hist',S.hist);drawForm();drawHist();msg('');flash($('[data-a=imp]'),'تم الاستيراد ✓')
   }catch{msg('الملف ده مش نسخة احتياطية صالحة.')}
 });

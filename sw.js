@@ -1,6 +1,6 @@
 // غيّر رقم النسخة لو عايز تفرض مسح الكاش القديم
 const PREFIX='ps-split-';
-const V=PREFIX+'v4';
+const V=PREFIX+'v5';
 const SHELL=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png','icon-180.png'];
 const FONTS=["tajawal-arabic-400-normal.woff2", "tajawal-latin-400-normal.woff2", "tajawal-arabic-700-normal.woff2", "tajawal-latin-700-normal.woff2", "tajawal-arabic-800-normal.woff2", "tajawal-latin-800-normal.woff2", "tajawal-arabic-900-normal.woff2", "tajawal-latin-900-normal.woff2", "lalezar-arabic-400-normal.woff2", "lalezar-latin-400-normal.woff2"];
 const notify=()=>self.clients.matchAll({type:'window'}).then(l=>l.forEach(c=>c.postMessage('upd')));
